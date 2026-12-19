@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Room } from "livekit-client";
 import { measure } from "../audio";
 import { api } from "../shared";
+import { navigate, usePath } from "../routing";
 export default function RoomPage() {
   const [s, S] = useState<any>(),
     [error, X] = useState(""),
@@ -106,6 +107,22 @@ export default function RoomPage() {
       disconnect();
     };
   }, []);
+  // A URL can describe a room state but cannot grant consent or advance it.
+  const path = usePath();
+  useEffect(() => {
+    if (!s?.status) return;
+    const stage =
+      s.status === "Invited"
+        ? "consent"
+        : s.status === "Consented"
+          ? "setup"
+          : ["Joining", "Active"].includes(s.status)
+            ? "interview"
+            : s.status === "Closing"
+              ? "review"
+              : "complete";
+    navigate("/room/" + stage, true);
+  }, [s?.status, path]);
   const active = s?.status === "Active";
   useEffect(() => {
     if (!active) return;

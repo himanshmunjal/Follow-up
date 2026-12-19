@@ -1,10 +1,12 @@
 "use client";
-import { useState } from "react";
+import { navigate, usePath } from "../routing";
 import cases from "../../../fixtures/review-cases.json";
 import seed from "../../../fixtures/backend-screen.json";
 import { Report } from "../shared";
 export default function Example() {
-  const [i, set] = useState(1);
+  const routes = ["/example/complete", "/example/probe", "/example/disputed"];
+  const index = routes.indexOf(usePath());
+  const i = index < 0 ? 1 : index;
   const c = cases.cases[i],
     q = seed.questions[0];
   const turns = [
@@ -43,7 +45,7 @@ export default function Example() {
           <button
             key={j}
             className={j === i ? "" : "soft"}
-            onClick={() => set(j)}
+            onClick={() => navigate(routes[j])}
           >
             {v.name}
           </button>

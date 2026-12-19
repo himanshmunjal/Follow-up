@@ -1,17 +1,58 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { backTo, navigate, recruiterRoute, usePath } from "./routing";
 import { Builder } from "./builder";
+import { Bulk } from "./bulk";
 import { Compare, Erase } from "./compare";
-import { api, Report } from "./shared";
+import { api, ApiError, Report } from "./shared";
 export default function Home() {
-  const [ws, W] = useState<any>(),
-    [role, R] = useState(""),
-    [edit, E] = useState<any>();
-  const [link, L] = useState(""),
+  const path = usePath();
+  const route = recruiterRoute(path);
+  const [ws, W] = useState<any>();
+  const [invitation, setInvitation] = useState({ role: "", url: "" }),
     [error, X] = useState(""),
-    [selected, S] = useState<any>(),
-    [comparing, C] = useState(false),
+    [report, S] = useState<any>(),
     [metrics, M] = useState<any>();
+  const generation = useRef(0);
+  const [lastRole, rememberRole] = useState("");
+  const previousRole =
+    route?.view === "builder" && ws?.roles.some((r: any) => r.id === lastRole)
+      ? lastRole
+      : undefined;
+  const role =
+    route?.role ??
+    previousRole ??
+    ws?.sessions[0]?.role ??
+    ws?.roles[0]?.id ??
+    "";
+  const link = invitation.role === role ? invitation.url : "";
+  function L(url: string, id = role) {
+    setInvitation({ role: id, url });
+  }
+  const active = ws?.roles.find((v: any) => v.id === role);
+  const list = active ? "/interviews/" + role : "/interviews";
+  const session =
+    route?.session &&
+    ws?.sessions.find((s: any) => s.id === route.session && s.role === role);
+  const sid =
+    active &&
+    session &&
+    ["Ready", "Decided", "Needs review"].includes(session.status)
+      ? session.id
+      : undefined;
+  const selected = sid && report?.state?.id === sid ? report : undefined;
+  const comparing =
+    route?.view === "compare" ||
+    (route?.view === "report" &&
+      typeof window !== "undefined" &&
+      window.history.state?.previous === list + "/compare" &&
+      !active?.rubric.personalized);
+  function leaveReport(replace = false) {
+    if (location.pathname !== path) return;
+    const target = list + (comparing ? "/compare" : "");
+    if (replace) navigate(target, true);
+    else backTo(target);
+  }
   async function run(fn: () => Promise<void>) {
     X("");
     try {
@@ -21,21 +62,71 @@ export default function Home() {
     }
   }
   async function refresh() {
+    const request = ++generation.current;
     const w = await api("workspace");
+    if (request !== generation.current) return;
     W(w);
-    R((old) => old || w.sessions[0]?.role || w.roles[0]?.id || "");
     M(await api("metrics"));
   }
+  function signedOut() {
+    rememberRole("");
+    generation.current++;
+    W(null);
+    S(undefined);
+    L("");
+    X("");
+  }
   useEffect(() => {
-    refresh().catch(() => W(null));
+    refresh().catch(signedOut);
+    // A full navigation can restore a previous document after signing out.
+    function restore(e: PageTransitionEvent) {
+      if (e.persisted) location.reload();
+    }
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
   }, []);
   useEffect(() => {
     if (ws) {
-      const timer = setInterval(() => refresh().catch(() => W(null)), 5000);
+      // A brief outage must not discard a draft or a link that was just created.
+      const timer = setInterval(
+        () =>
+          refresh().catch((e) => {
+            if (e instanceof ApiError && e.status === 401) signedOut();
+          }),
+        5000,
+      );
       return () => clearInterval(timer);
     }
   }, [!!ws]);
-  const active = ws?.roles.find((v: any) => v.id === role);
+  useEffect(() => {
+    if (ws === undefined) return;
+    if (!ws && path === "/") navigate("/login", true);
+    if (ws && ["/", "/login", "/interviews"].includes(path))
+      navigate(list, true);
+  }, [path, !!ws, ws === undefined, list]);
+  useEffect(() => {
+    X("");
+    if (route?.view !== "list") L("");
+    else if (route.role) rememberRole(route.role);
+  }, [path]);
+  useEffect(() => {
+    let current = true;
+    S(undefined);
+    if (sid) {
+      api("report/" + sid)
+        .then((data) => {
+          if (current && data.state.id === sid && data.report)
+            S({ ...data, ref: session.ref });
+          else if (current) X("Report unavailable.");
+        })
+        .catch((e) => {
+          if (current) X(String(e));
+        });
+    }
+    return () => {
+      current = false;
+    };
+  }, [sid]);
   const message = error && <aside role="alert">{error}</aside>;
   if (ws === undefined) return <p>Opening workspace…</p>;
   if (!ws)
@@ -77,22 +168,46 @@ export default function Home() {
         </article>
       </div>
     );
+  if (
+    !route ||
+    (route.role && !active) ||
+    (["bulk", "compare"].includes(route.view) && active?.rubric.personalized) ||
+    (route.view === "report" && !session)
+  )
+    return (
+      <article>
+        This page is unavailable. <a href="/interviews">Return to interviews</a>
+      </article>
+    );
+  if (route.view === "report" && !selected)
+    return (
+      <>
+        <button className="soft" onClick={() => leaveReport()}>
+          ← {comparing ? "Comparison" : "Candidates"}
+        </button>
+        {message || (
+          <p role="status">
+            {sid ? "Opening report…" : "Report not available yet."}
+          </p>
+        )}
+      </>
+    );
   if (selected)
     return (
       <>
-        <button className="soft" onClick={() => S(null)}>
+        <button className="soft" onClick={() => leaveReport()}>
           {comparing ? "← Comparison" : "← Candidates"}
         </button>
         <h1>{selected.ref}</h1>
         {message}
-        <Report data={selected} />
+        <Report key={sid} data={selected} />
         {["Ready", "Needs review"].includes(selected.state.status) && (
           <button
             className="soft"
             onClick={() =>
               run(async () => {
                 await api("report/" + selected.state.id + "/evaluate", {});
-                S(null);
+                leaveReport(true);
                 await refresh();
               })
             }
@@ -144,49 +259,64 @@ export default function Home() {
           id={selected.state.id}
           candidate={selected.ref}
           onDone={async () => {
-            S(null);
+            leaveReport(true);
             await refresh();
           }}
         />
       </>
     );
-  async function open(id: string, ref: string) {
-    S({ ...(await api("report/" + id)), ref });
-    window.scrollTo(0, 0);
+  function open(id: string) {
+    if (ws.sessions.some((s: any) => s.id === id && s.role === role))
+      navigate(list + "/reports/" + id);
   }
-  if (comparing)
+  if (route.view === "compare")
     return (
       <>
         {message}
         <Compare
+          key={role}
           role={role}
-          onBack={() => C(false)}
-          onOpen={(id, ref) => run(() => open(id, ref))}
+          onBack={() => backTo(list)}
+          onOpen={open}
         />
       </>
     );
-  if (edit)
+  if (route.view === "bulk")
+    return (
+      <>
+        <button className="soft" onClick={() => backTo(list)}>
+          ← Candidates
+        </button>
+        <Bulk key={role} role={role} days={ws.invite_days} onDone={refresh} />
+      </>
+    );
+  if (route.view === "builder") {
+    const copy = route.role ? active : undefined;
+    const current = ws.sessions.find((s: any) => s.role === role);
+    function saved(id: string, url = "") {
+      if (location.pathname !== path) return;
+      L(url, id);
+      run(async () => {
+        // It is already saved, so show it even if this refresh fails.
+        await refresh().catch(() => {});
+        if (location.pathname === path)
+          navigate("/interviews/" + id + (url ? "" : "/bulk"), true);
+      });
+    }
     return (
       <Builder
-        initial={edit.rubric}
-        reference={edit.ref}
-        onCancel={() => E(null)}
-        onSaved={(id) => {
-          R(id);
-          L("");
-          E(null);
-          window.scrollTo(0, 0);
-          run(refresh);
-        }}
-        onApproved={(id, url) => {
-          R(id);
-          L(url);
-          E(null);
-          window.scrollTo(0, 0);
-          run(refresh);
-        }}
+        key={route.role ?? route.audience ?? "new"}
+        initial={copy?.rubric}
+        reference={copy?.rubric.personalized ? current?.ref : undefined}
+        audience={route.audience}
+        step={route.step ?? 0}
+        base={copy ? list + "/edit" : "/interviews/new"}
+        onCancel={() => backTo(list)}
+        onSaved={(id) => saved(id)}
+        onApproved={saved}
       />
     );
+  }
   const current = ws.sessions.find((s: any) => s.role === role);
   async function invite(ref: string) {
     L("");
@@ -211,7 +341,8 @@ export default function Home() {
           onClick={() =>
             run(async () => {
               await api("logout", {});
-              location.reload();
+              signedOut();
+              location.replace("/login");
             })
           }
         >
@@ -225,7 +356,7 @@ export default function Home() {
           <select
             value={role}
             onChange={(e) => {
-              R(e.target.value);
+              navigate("/interviews/" + e.target.value);
               L("");
             }}
           >
@@ -234,7 +365,7 @@ export default function Home() {
                 {x.rubric.role} ·{" "}
                 {x.rubric.personalized
                   ? ws.sessions.find((s: any) => s.role === x.id)?.ref
-                  : "Template"}{" "}
+                  : "Many candidates"}{" "}
                 · {i + 1}
               </option>
             ))}
@@ -243,7 +374,7 @@ export default function Home() {
         <button
           onClick={() => {
             X("");
-            E({});
+            navigate("/interviews/new");
           }}
         >
           + New interview
@@ -253,10 +384,7 @@ export default function Home() {
             className="soft"
             onClick={() => {
               X("");
-              E({
-                rubric: active.rubric,
-                ref: active.rubric.personalized ? current?.ref : undefined,
-              });
+              navigate(list + "/edit/questions");
             }}
           >
             Edit as new interview
@@ -265,6 +393,11 @@ export default function Home() {
       </div>
       {active ? (
         <>
+          {!active.rubric.personalized && (
+            <button className="soft" onClick={() => navigate(list + "/bulk")}>
+              Invite many students
+            </button>
+          )}
           <article>
             <h2>
               {active.rubric.personalized
@@ -285,6 +418,10 @@ export default function Home() {
                     ))}
                   </ol>
                 </details>
+                <p>
+                  These questions belong to one candidate. To invite many
+                  students, choose New interview, then Many candidates.
+                </p>
               </>
             ) : (
               <form
@@ -332,7 +469,7 @@ export default function Home() {
                 <button
                   onClick={() => {
                     X("");
-                    C(true);
+                    navigate(list + "/compare");
                   }}
                 >
                   Compare candidates
@@ -362,9 +499,7 @@ export default function Home() {
                   </button>
                 )}
                 {["Ready", "Decided", "Needs review"].includes(s.status) && (
-                  <button onClick={() => run(() => open(s.id, s.ref))}>
-                    Open report →
-                  </button>
+                  <button onClick={() => open(s.id)}>Open report →</button>
                 )}
                 {!["Ready", "Decided", "Needs review"].includes(s.status) && (
                   <Erase id={s.id} candidate={s.ref} onDone={refresh} />
@@ -374,8 +509,9 @@ export default function Home() {
         </>
       ) : (
         <article>
-          Enter a role, job description and resume. Review the AI draft, then approve
-          the questions to create a private invitation.
+          Choose New interview to prepare questions for one candidate or for
+          many. Review the AI draft, then approve it to create private
+          invitations.
         </article>
       )}
       {metrics && (

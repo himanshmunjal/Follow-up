@@ -1,13 +1,17 @@
 import asyncio
+import base64
 import hashlib
 import hmac
+import json
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Request, Response, UploadFile, HTTPException
-from backend import drafting
+from fastapi import Form as FormField
+from fastapi.responses import StreamingResponse
+from backend import bulk, drafting
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.core import (
@@ -252,9 +256,32 @@ def draft(body: drafting.DraftRequest):
     return drafting.generate(body)
 
 
+DRAFT_WAIT = 20
+
+
 @app.post("/api/draft/batch", dependencies=staff)
-def draft_batch(body: drafting.BatchRequest):
-    return drafting.generate_batch(body)
+async def draft_batch(body: drafting.BatchRequest):
+    task = asyncio.create_task(asyncio.to_thread(drafting.generate_batch, body))
+    await asyncio.wait({task}, timeout=DRAFT_WAIT)
+    if task.done():
+        return task.result()
+
+    async def stream():
+        # Heroku drops a request that sends nothing for 30 seconds. JSON allows
+        # leading spaces, so send them until the draft is ready.
+        while not task.done():
+            yield b" "
+            await asyncio.wait({task}, timeout=10)
+        try:
+            result = task.result()
+        except HTTPException as exc:
+            result = {"error": exc.detail, "status": exc.status_code}
+        except Exception as exc:
+            print("draft", type(exc).__name__, flush=True)
+            result = {"error": "Drafting failed. Try again.", "status": 500}
+        yield json.dumps(result).encode()
+
+    return StreamingResponse(stream(), media_type="application/json")
 
 
 @app.post("/api/roles", dependencies=staff)
@@ -323,6 +350,74 @@ def invite(body: Invite):
                 "This interview belongs to one candidate. Create a new interview for another candidate.",
             )
         return create_link(db, body.role, body.ref)
+
+
+@app.post("/api/invite/bulk", dependencies=staff)
+def invite_bulk(
+    file: UploadFile,
+    role: str = FormField(),
+    count: int = FormField(ge=1, le=bulk.MAX_ROWS),
+    replace: bool = FormField(False),
+):
+    """Create one link per student in an uploaded list, or none at all."""
+    people = bulk.students(file, count)
+    rows, fresh, stale = [], [], []
+    with tx() as db:
+        rubric = db.scalar(
+            select(roles.c.rubric).where(roles.c.id == role).with_for_update()
+        )
+        require(rubric, 404)
+        if rubric.get("personalized"):
+            raise HTTPException(
+                409,
+                "This interview belongs to one candidate. Create an interview for many candidates first.",
+            )
+        known = {}
+        for sid, ref, unopened, status in db.execute(
+            select(
+                sessions.c.id,
+                sessions.c.ref,
+                sessions.c.invite.is_not(None),
+                sessions.c.state["status"].as_string(),
+            ).where(sessions.c.role == role)
+        ):
+            if email := bulk.address(ref):
+                known.setdefault(email, []).append(
+                    (sid, unopened and status == "Invited")
+                )
+        for name, email in people:
+            old = known.get(email.casefold(), [])
+            row = dict(name=name, email=email, link="", status="New link")
+            rows.append(row)
+            if any(not unused for _, unused in old):
+                row["status"] = "Already opened, no new link"
+                continue
+            if old and not replace:
+                row["status"] = "Already invited, earlier link still works"
+                continue
+            stale += [sid for sid, _ in old]
+            token, sid = uid(), uid()
+            row["link"] = origin + "/i/" + token
+            fresh.append(
+                dict(
+                    id=sid,
+                    role=role,
+                    ref=bulk.reference(name, email),
+                    invite=digest(token),
+                    created=time.time(),
+                    state=dict(id=sid, status="Invited"),
+                )
+            )
+        if stale:
+            db.execute(delete(sessions).where(sessions.c.id.in_(stale)))
+        if fresh:
+            db.execute(insert(sessions), fresh)
+    return dict(
+        rows=rows,
+        created=len(fresh),
+        # Links are stored only as hashes, so this is the one chance to save them.
+        file=base64.b64encode(bulk.workbook(rows)).decode(),
+    )
 
 
 class Reissue(Form):

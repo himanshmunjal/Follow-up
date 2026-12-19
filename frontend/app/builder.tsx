@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { backTo, navigate } from "./routing";
 import { api } from "./shared";
 
 type Probe = { gap: string; when: string; ask: string };
@@ -14,10 +15,14 @@ type Draft = {
   role: string;
   duration_minutes?: number;
   duration_seconds?: number;
+  personalized?: boolean;
   questions: Question[];
 };
 type Props = {
   initial?: Draft;
+  step: number;
+  base: string;
+  audience?: "single" | "group";
   reference?: string;
   onCancel: () => void;
   onApproved: (id: string, url: string) => void;
@@ -52,11 +57,18 @@ function blank(): Question {
 
 export function Builder({
   initial,
+  step: requestedStep,
+  base,
+  audience,
   reference,
   onCancel,
   onApproved,
   onSaved,
 }: Props) {
+  // Undefined until the recruiter chooses who the interview is for.
+  const many = initial ? !initial.personalized : audience && audience === "group";
+  const setup = initial ? base : base + "/" + audience;
+  const sourcePath = typeof window === "undefined" ? "" : location.pathname;
   const [role, setRole] = useState(initial?.role ?? "");
   const [minutes, setMinutes] = useState(
     String(
@@ -67,7 +79,8 @@ export function Builder({
   const duration = Number(minutes);
   const validDuration =
     Number.isInteger(duration) && duration >= 3 && duration <= 120;
-  const low = Math.ceil(duration / 3),
+  // A group interview has an opening question and at least one more.
+  const low = Math.max(Math.ceil(duration / 3), many ? 2 : 1),
     high = Math.ceil(duration / 2);
   const maxCount = Math.min(60, duration);
   const [partial, savePartial] = useState<{
@@ -76,11 +89,17 @@ export function Builder({
   } | null>(null);
   const [resume, setResume] = useState("");
   const [job, setJob] = useState("");
+  const [level, setLevel] = useState("");
   const [ref, setRef] = useState(reference ?? "");
   const [questions, setQuestions] = useState<Question[]>(() =>
     structuredClone(initial?.questions ?? []),
   );
-  const [step, setStep] = useState(initial ? 1 : 0);
+  // A refresh must never reconstruct private draft content from the URL.
+  const [started, setStarted] = useState(!!initial);
+  const step = !started ? 0 : requestedStep;
+  useEffect(() => {
+    if (!started && requestedStep > 0) navigate(setup, true);
+  }, [started, requestedStep, setup]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   async function run(label: string, fn: () => Promise<void>) {
@@ -105,12 +124,13 @@ export function Builder({
       );
       const result: Draft & { total: number } = await api("draft/batch", {
         role,
-        resume,
+        ...(many ? { group: true, level } : { resume }),
         job_description: job,
         duration_minutes: duration,
         total,
         previous: items.map((q) => q.ask),
       });
+      if (location.pathname !== sourcePath) return;
       items = [...items, ...result.questions];
       total = result.total;
       savePartial({ items, total });
@@ -142,10 +162,17 @@ export function Builder({
       />
     );
   }
+  function choose(value?: boolean) {
+    if (value === undefined) backTo(base);
+    else navigate(base + (value ? "/group" : "/single"));
+  }
   function go(n: number) {
-    setStep(n);
+    if (location.pathname !== sourcePath) return;
+    if (n === 1) setStarted(true);
     setError("");
-    window.scrollTo(0, 0);
+    const target = setup + ["", "/questions", "/review"][n];
+    if (n < step) backTo(target);
+    else navigate(target);
   }
   function update(i: number, q: Question) {
     setQuestions(questions.map((v, k) => (k === i ? q : v)));
@@ -207,6 +234,40 @@ export function Builder({
     }
     return "";
   }
+  if (many === undefined)
+    return (
+      <>
+        <div className="row">
+          <small>New interview</small>
+          <button type="button" className="soft" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+        <h1>Who is this interview for?</h1>
+        <div className="grid">
+          <article>
+            <h2>One candidate</h2>
+            <p>
+              Questions come from the job description and this person’s resume.
+              You get one private link.
+            </p>
+            <button type="button" onClick={() => choose(false)}>
+              One candidate →
+            </button>
+          </article>
+          <article>
+            <h2>Many candidates</h2>
+            <p>
+              Everyone gets the same questions, based on the job description. No
+              resumes needed. Upload an Excel list to get a link for each person.
+            </p>
+            <button type="button" onClick={() => choose(true)}>
+              Many candidates →
+            </button>
+          </article>
+        </div>
+      </>
+    );
   return (
     <form
       className="builder"
@@ -215,10 +276,15 @@ export function Builder({
         if (busy) return;
         if (!step) {
           if (!validDuration) return setError("Choose 3–120 whole minutes.");
+          if (many && (job.trim().length < 30 || role.trim().length < 2))
+            return setError(
+              "Enter a role and a job description of at least 30 characters.",
+            );
           if (
-            resume.trim().length < 30 ||
-            resume.length > 18000 ||
-            role.trim().length < 2
+            !many &&
+            (resume.trim().length < 30 ||
+              resume.length > 18000 ||
+              role.trim().length < 2)
           )
             return setError(
               "Enter a role and 30–18,000 characters of relevant experience.",
@@ -232,6 +298,18 @@ export function Builder({
           const issue = validate();
           if (issue) return setError(issue);
           go(2);
+        } else if (validate()) {
+          return setError(validate());
+        } else if (many) {
+          run("Saving interview…", async () => {
+            onSaved(
+              await api("roles", {
+                role,
+                duration_minutes: duration,
+                questions,
+              }),
+            );
+          });
         } else {
           run("Creating invitation…", async () => {
             const result = await api("approve", {
@@ -247,9 +325,19 @@ export function Builder({
     >
       <div className="row">
         <small>
-          Step {step + 1} of 3 ·{" "}
+          {many ? "Many candidates" : "One candidate"} · Step {step + 1} of 3 ·{" "}
           {validDuration ? duration + " minutes" : "Choose duration"}
         </small>
+        {!step && !initial && (
+          <button
+            type="button"
+            className="soft"
+            disabled={!!busy}
+            onClick={() => choose()}
+          >
+            Change
+          </button>
+        )}
         <button
           type="button"
           className="soft"
@@ -316,7 +404,7 @@ export function Builder({
                 : "Choose a whole number from 3 to 120."}
             </p>
             <label>
-              Job description (recommended)
+              Job description {many ? "(required)" : "(recommended)"}
               {upload("Upload job description", setJob)}
               <textarea
                 rows={7}
@@ -329,33 +417,63 @@ export function Builder({
               />
             </label>
             <small>{job.length.toLocaleString()} / 18,000 characters</small>
-            <label>
-              Candidate resume
-              {upload("Upload resume", setResume)}
-            </label>
-            <p>
-              PDF (first 15 pages), DOCX or TXT · 2 MB maximum. You can also
-              paste experience below.
-            </p>
-            <label>
-              Experience to send to Gnani
-              <textarea
-                rows={9}
-                value={resume}
-                onChange={(e) => {
-                  setResume(e.target.value);
-                  savePartial(null);
-                }}
-                placeholder="Paste the candidate’s projects, skills and responsibilities here."
-              />
-            </label>
-            <small>{resume.length.toLocaleString()} / 18,000 characters</small>
-            <p>
-              Remove names, contact details and sensitive information. Generate
-              sends both texts, the role and duration to Gnani in batches of up
-              to five questions. The app stores only the approved interview and
-              candidate reference.
-            </p>
+            {many ? (
+              <>
+                <label>
+                  Candidate level (optional)
+                  <input
+                    maxLength={300}
+                    value={level}
+                    onChange={(e) => {
+                      setLevel(e.target.value);
+                      savePartial(null);
+                    }}
+                    placeholder="e.g. Final-year engineering students, no work experience"
+                  />
+                </label>
+                <p>
+                  Everyone is asked the same core questions. The first asks about
+                  a project of their own, and follow-ups respond to each person’s
+                  answers. You can edit or delete any question next.
+                </p>
+                <p>
+                  Generate sends the role, job description, level and duration to
+                  Gnani. Do not include names or contact details.
+                </p>
+              </>
+            ) : (
+              <>
+                <label>
+                  Candidate resume
+                  {upload("Upload resume", setResume)}
+                </label>
+                <p>
+                  PDF (first 15 pages), DOCX or TXT · 2 MB maximum. You can also
+                  paste experience below.
+                </p>
+                <label>
+                  Experience to send to Gnani
+                  <textarea
+                    rows={9}
+                    value={resume}
+                    onChange={(e) => {
+                      setResume(e.target.value);
+                      savePartial(null);
+                    }}
+                    placeholder="Paste the candidate’s projects, skills and responsibilities here."
+                  />
+                </label>
+                <small>
+                  {resume.length.toLocaleString()} / 18,000 characters
+                </small>
+                <p>
+                  Remove names, contact details and sensitive information.
+                  Generate sends both texts, the role and duration to Gnani in
+                  batches of up to five questions. The app stores only the
+                  approved interview and candidate reference.
+                </p>
+              </>
+            )}
           </article>
         ) : (
           <>
@@ -370,19 +488,23 @@ export function Builder({
               </div>
               {step === 1 ? (
                 <p>
-                  Check the questions against the job description and resume.
+                  Check the questions against the job description
+                  {many ? "" : " and resume"}.
                   Edit the wording, scoring and follow-ups. The interviewer asks
                   a follow-up only for a relevant gap when time permits. You can
                   approve up to {maxCount} core questions for {duration}{" "}
                   minutes.
                 </p>
+              ) : many ? (
+                <p>
+                  Approval locks these questions for everyone. Next, upload your
+                  student list to create a private link for each person.
+                </p>
               ) : (
                 <>
                   <p>
                     Approval locks these questions and creates a private
-                    invitation for one candidate. To compare several candidates
-                    on the same questions, save a role template instead and
-                    remove anything specific to one resume.
+                    invitation for one candidate.
                   </p>
                   <label>
                     Candidate reference (optional)
@@ -566,7 +688,7 @@ export function Builder({
                     ? "Regenerate questions"
                     : "Generate questions",
                 "Review interview",
-                "Approve & create link",
+                many ? "Approve & add students" : "Approve & create link",
               ][step]
             }
           </button>
@@ -599,31 +721,13 @@ export function Builder({
               + Add question
             </button>
           )}
-          {step === 2 && (
-            <button
-              type="button"
-              className="soft"
-              title="Invite many candidates to the same questions so their results are comparable."
-              onClick={() =>
-                run("Saving role template…", async () => {
-                  onSaved(
-                    await api("roles", {
-                      role,
-                      duration_minutes: duration,
-                      questions,
-                    }),
-                  );
-                })
-              }
-            >
-              Save as role template
-            </button>
-          )}
           {step > 0 && (
             <button type="button" className="soft" onClick={() => go(step - 1)}>
               {step === 2
                 ? "Back to editing"
-                : "Change role, duration or resume"}
+                : many
+                  ? "Change role, duration or job description"
+                  : "Change role, duration or resume"}
             </button>
           )}
         </div>

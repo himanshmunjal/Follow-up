@@ -35,7 +35,11 @@ export async function api(path: string, body?: unknown, method?: string) {
       r.status,
     );
   }
-  return r.json();
+  const data = await r.json();
+  // A slow draft has already sent its 200 status, so a failure is in the body.
+  if (path === "draft/batch" && data?.error)
+    throw new ApiError(data.error, data.status);
+  return data;
 }
 
 // Merge quote ranges so that every cited passage is marked once.
