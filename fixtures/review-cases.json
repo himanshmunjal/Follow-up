@@ -1,0 +1,78 @@
+{
+  "synthetic": true,
+  "template": "backend-screen.json",
+  "version": 2,
+  "question_id": "retry",
+  "active_seconds_left": 300,
+  "uncovered_after_current": 2,
+  "cases": [
+    {
+      "name": "Complete answer",
+      "first": "I would enforce a unique key per customer and request in the database. On conflict I would return the existing order.",
+      "action": "NEXT",
+      "reason": "Concurrency and the retry outcome are both covered.",
+      "expected_level": 2,
+      "evidence_turns": [
+        1
+      ],
+      "gap": null
+    },
+    {
+      "name": "Useful probe",
+      "first": "I would check for the request ID before inserting.",
+      "action": "PROBE",
+      "reason": "Two servers could both pass the check.",
+      "follow_up": "I would enforce a unique key per customer and request in the database. On conflict I would return the existing order.",
+      "expected_level": 2,
+      "evidence_turns": [
+        2
+      ],
+      "gap": "concurrency"
+    },
+    {
+      "name": "Disputed capture",
+      "first": "I would check for the request ID before inserting.",
+      "action": "PROBE",
+      "reason": "The same gap triggers the same probe. The candidate then disputes the transcript.",
+      "follow_up": "I would enforce a unique key per customer and request in the database. On conflict I would return the existing order.",
+      "disputed_turns": [
+        2
+      ],
+      "expected_level": null,
+      "evidence_turns": [],
+      "gap": "concurrency"
+    }
+  ],
+  "routing_checks": [
+    {
+      "question_id": "retry",
+      "gap": "retry_result",
+      "first": "A unique constraint on customer and request key will reject a second insert.",
+      "action": "PROBE"
+    },
+    {
+      "question_id": "latency",
+      "gap": "test_hypothesis",
+      "first": "I suspect a slow database query.",
+      "action": "PROBE"
+    },
+    {
+      "question_id": "latency",
+      "gap": "comparison",
+      "first": "I would measure component durations in traces but have no baseline yet.",
+      "action": "PROBE"
+    },
+    {
+      "question_id": "release",
+      "gap": "rollback",
+      "first": "I would add a nullable column and backfill it before enforcing the constraint.",
+      "action": "PROBE"
+    },
+    {
+      "question_id": "release",
+      "gap": "readiness",
+      "first": "I would use a compatible default for old writers, backfill and later enforce the constraint. Rollback retains the default.",
+      "action": "PROBE"
+    }
+  ]
+}

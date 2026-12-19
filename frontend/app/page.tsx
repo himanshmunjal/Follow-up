@@ -1,0 +1,390 @@
+"use client";
+import { useState, useEffect } from "react";
+import { Builder } from "./builder";
+import { Compare, Erase } from "./compare";
+import { api, Report } from "./shared";
+export default function Home() {
+  const [ws, W] = useState<any>(),
+    [role, R] = useState(""),
+    [edit, E] = useState<any>();
+  const [link, L] = useState(""),
+    [error, X] = useState(""),
+    [selected, S] = useState<any>(),
+    [comparing, C] = useState(false),
+    [metrics, M] = useState<any>();
+  async function run(fn: () => Promise<void>) {
+    X("");
+    try {
+      await fn();
+    } catch (e) {
+      X(String(e));
+    }
+  }
+  async function refresh() {
+    const w = await api("workspace");
+    W(w);
+    R((old) => old || w.sessions[0]?.role || w.roles[0]?.id || "");
+    M(await api("metrics"));
+  }
+  useEffect(() => {
+    refresh().catch(() => W(null));
+  }, []);
+  useEffect(() => {
+    if (ws) {
+      const timer = setInterval(() => refresh().catch(() => W(null)), 5000);
+      return () => clearInterval(timer);
+    }
+  }, [!!ws]);
+  const active = ws?.roles.find((v: any) => v.id === role);
+  const message = error && <aside role="alert">{error}</aside>;
+  if (ws === undefined) return <p>Opening workspace…</p>;
+  if (!ws)
+    return (
+      <div className="hero">
+        <div>
+          <small>Recruiter workspace</small>
+          <h1>Hear the reasoning behind each answer.</h1>
+          <p>
+            Resume-based questions. Targeted follow-ups. A transcript you can
+            check before you decide.
+          </p>
+          <a href="/example">Explore a sample report ↗</a>
+        </div>
+        <article>
+          <h2>Sign in</h2>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const password = new FormData(e.currentTarget).get("password");
+              run(async () => {
+                await api("login", { password });
+                await refresh();
+              });
+            }}
+          >
+            <label>
+              Recruiter password
+              <input
+                type="password"
+                autoComplete="current-password"
+                name="password"
+                required
+              />
+            </label>
+            <button>Open workspace →</button>
+            {message}
+          </form>
+        </article>
+      </div>
+    );
+  if (selected)
+    return (
+      <>
+        <button className="soft" onClick={() => S(null)}>
+          {comparing ? "← Comparison" : "← Candidates"}
+        </button>
+        <h1>{selected.ref}</h1>
+        {message}
+        <Report data={selected} />
+        {["Ready", "Needs review"].includes(selected.state.status) && (
+          <button
+            className="soft"
+            onClick={() =>
+              run(async () => {
+                await api("report/" + selected.state.id + "/evaluate", {});
+                S(null);
+                await refresh();
+              })
+            }
+          >
+            Re-run evaluation
+          </button>
+        )}
+        {selected.reviews.map((v: any) => (
+          <article key={v.at}>
+            <strong>{v.outcome}</strong> · {v.reviewer} ·{" "}
+            {new Date(v.at * 1000).toLocaleString()}
+            <p>{v.note}</p>
+          </article>
+        ))}
+        {selected.state.status !== "Decided" && (
+          <article>
+            <h2>Human decision</h2>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const body = Object.fromEntries(new FormData(e.currentTarget));
+                run(async () => {
+                  const path = "report/" + selected.state.id;
+                  await api(path, body);
+                  S({ ...(await api(path)), ref: selected.ref });
+                  await refresh();
+                });
+              }}
+            >
+              <select name="outcome" required defaultValue="">
+                <option value="" disabled>
+                  Choose an outcome
+                </option>
+                <option>Advance</option>
+                <option>Reject</option>
+                <option>Needs review</option>
+              </select>
+              <textarea
+                name="note"
+                required
+                placeholder="Record your reasoning"
+              />
+              <button>Save decision</button>
+            </form>
+          </article>
+        )}
+        <Erase
+          key={selected.state.id}
+          id={selected.state.id}
+          candidate={selected.ref}
+          onDone={async () => {
+            S(null);
+            await refresh();
+          }}
+        />
+      </>
+    );
+  async function open(id: string, ref: string) {
+    S({ ...(await api("report/" + id)), ref });
+    window.scrollTo(0, 0);
+  }
+  if (comparing)
+    return (
+      <>
+        {message}
+        <Compare
+          role={role}
+          onBack={() => C(false)}
+          onOpen={(id, ref) => run(() => open(id, ref))}
+        />
+      </>
+    );
+  if (edit)
+    return (
+      <Builder
+        initial={edit.rubric}
+        reference={edit.ref}
+        onCancel={() => E(null)}
+        onSaved={(id) => {
+          R(id);
+          L("");
+          E(null);
+          window.scrollTo(0, 0);
+          run(refresh);
+        }}
+        onApproved={(id, url) => {
+          R(id);
+          L(url);
+          E(null);
+          window.scrollTo(0, 0);
+          run(refresh);
+        }}
+      />
+    );
+  const current = ws.sessions.find((s: any) => s.role === role);
+  async function invite(ref: string) {
+    L("");
+    const url = await api("invite", { ref, role });
+    L(url);
+    await navigator.clipboard?.writeText(url).catch(() => {});
+    await refresh();
+  }
+  async function reissue(sid: string) {
+    L("");
+    const url = await api("reissue", { sid });
+    L(url);
+    await navigator.clipboard?.writeText(url).catch(() => {});
+    await refresh();
+  }
+  return (
+    <>
+      <div className="row">
+        <small>Recruiter workspace</small>
+        <button
+          className="soft"
+          onClick={() =>
+            run(async () => {
+              await api("logout", {});
+              location.reload();
+            })
+          }
+        >
+          Sign out
+        </button>
+      </div>
+      <h1>Interviews</h1>
+      {message}
+      <div className="row">
+        {active && (
+          <select
+            value={role}
+            onChange={(e) => {
+              R(e.target.value);
+              L("");
+            }}
+          >
+            {ws.roles.map((x: any, i: number) => (
+              <option key={x.id} value={x.id}>
+                {x.rubric.role} ·{" "}
+                {x.rubric.personalized
+                  ? ws.sessions.find((s: any) => s.role === x.id)?.ref
+                  : "Template"}{" "}
+                · {i + 1}
+              </option>
+            ))}
+          </select>
+        )}
+        <button
+          onClick={() => {
+            X("");
+            E({});
+          }}
+        >
+          + New interview
+        </button>
+        {active && (
+          <button
+            className="soft"
+            onClick={() => {
+              X("");
+              E({
+                rubric: active.rubric,
+                ref: active.rubric.personalized ? current?.ref : undefined,
+              });
+            }}
+          >
+            Edit as new interview
+          </button>
+        )}
+      </div>
+      {active ? (
+        <>
+          <article>
+            <h2>
+              {active.rubric.personalized
+                ? "Approved interview"
+                : "Invite a candidate"}
+            </h2>
+            {active.rubric.personalized ? (
+              <>
+                <p>
+                  {current?.ref} · {active.rubric.questions.length} questions ·
+                  {active.rubric.duration_seconds / 60} minutes
+                </p>
+                <details>
+                  <summary>Approved questions</summary>
+                  <ol>
+                    {active.rubric.questions.map((q: any) => (
+                      <li key={q.id}>{q.ask}</li>
+                    ))}
+                  </ol>
+                </details>
+              </>
+            ) : (
+              <form
+                className="row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const ref = String(new FormData(e.currentTarget).get("ref"));
+                  run(() => invite(ref));
+                }}
+              >
+                <input name="ref" required placeholder="Candidate reference" />
+                <button>Create and copy link</button>
+              </form>
+            )}
+            {link && (
+              <aside>
+                Save this link now · open it within {ws.invite_days}{" "}
+                {ws.invite_days === 1 ? "day" : "days"}
+                <input
+                  readOnly
+                  onFocus={(e) => e.target.select()}
+                  value={link}
+                />
+                <button
+                  onClick={() =>
+                    run(async () => {
+                      await navigator.clipboard.writeText(link);
+                      X("Link copied.");
+                    })
+                  }
+                >
+                  Copy link
+                </button>
+              </aside>
+            )}
+          </article>
+          <div className="row">
+            <h2>Candidate activity</h2>
+            {!active.rubric.personalized &&
+              ws.sessions.filter(
+                (s: any) =>
+                  s.role === role &&
+                  ["Ready", "Decided", "Needs review"].includes(s.status),
+              ).length > 1 && (
+                <button
+                  onClick={() => {
+                    X("");
+                    C(true);
+                  }}
+                >
+                  Compare candidates
+                </button>
+              )}
+          </div>
+          {ws.sessions
+            .filter((s: any) => s.role === role)
+            .map((s: any) => (
+              <article className="row" key={s.id}>
+                <strong>{s.ref}</strong>
+                <span className="tag">
+                  {s.status}
+                  {s.status === "Active"
+                    ? " · " + Math.ceil(s.left) + "s left"
+                    : ""}
+                </span>
+                {["Invited", "Consented", "Joining", "Active"].includes(
+                  s.status,
+                ) && (
+                  <button
+                    className="soft"
+                    title="Cancels the old link and signs out the browser that used it. Saved answers are kept."
+                    onClick={() => run(() => reissue(s.id))}
+                  >
+                    New link
+                  </button>
+                )}
+                {["Ready", "Decided", "Needs review"].includes(s.status) && (
+                  <button onClick={() => run(() => open(s.id, s.ref))}>
+                    Open report →
+                  </button>
+                )}
+                {!["Ready", "Decided", "Needs review"].includes(s.status) && (
+                  <Erase id={s.id} candidate={s.ref} onDone={refresh} />
+                )}
+              </article>
+            ))}
+        </>
+      ) : (
+        <article>
+          Enter a role, job description and resume. Review the AI draft, then approve
+          the questions to create a private invitation.
+        </article>
+      )}
+      {metrics && (
+        <p>
+          Operations · {metrics.backlog} pending · {metrics.errors} analysis
+          errors · {metrics.repeats} repeats ·{" "}
+          <a href="/architecture">Timing details ↗</a>
+        </p>
+      )}
+    </>
+  );
+}

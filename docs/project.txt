@@ -1,0 +1,35 @@
+Full-Stack + AI Engineer (FTE) Assignment 
+
+
+Recruiting teams spend hundreds of hours on repetitive first-round technical screens that are inconsistent, hard to schedule, and difficult to audit. Build an AI Voice Interviewer Platform that conducts structured, natural first-round voice interviews at scale and produces hiring evaluations hiring managers can genuinely trust. 
+
+
+Product Requirements 
+
+Hiring Team Workflow: Recruiters can set up an interview around a role and evaluation criteria, share an interview link, and review completed interviews to make confident advance/reject decisions. Prioritize candidate interview and evaluation quality; keep the recruiter side minimal. 
+
+Natural Candidate Experience: Candidates must know they're speaking with an AI and consent before recording begins. The session should feel like a responsive, realistic live voice conversation—staying within a time budget, knowing when to probe deeper vs. move on, and handling real-world disruptions gracefully (talking over the interviewer, dropped connections/refreshes, or server redeploys mid-interview). 
+
+Trustworthy Evaluations: Hiring managers will only adopt AI screening if assessments are fair, hard for candidates to game, and clearly backed by what the candidate actually said. 
+
+Operational Readiness: Provide visibility into conversation quality and responsiveness, on a foundation that can evolve to 10,000+ concurrent interviews. 
+
+
+Stack Expectations 
+
+
+Build with
+TypeScript / React / Next.js, Python / FastAPI, PostgreSQL or MongoDB, an
+AI agent framework, and real-time voice. Use Gnani's STT and TTS models (free credits on signup) with any LLM you prefer; if you hit a blocker with Gnani's models, fall back to your preferred STT/TTS provider and note why. Scope pragmatically—we
+ value product and engineering judgment over bloated features. 
+
+
+Deliverables 
+
+GitHub Repo URL 
+
+Demo Video URL (3–5 min): End-to-end walkthrough including the a real interview. 
+
+Live URL 
+
+/architecture Page: A dedicated /architecture page explaining the architecture of the application with diagrams. 

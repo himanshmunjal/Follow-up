@@ -1,0 +1,83 @@
+{
+  "role": "Backend Engineer",
+  "version": 2,
+  "language": "en-IN",
+  "duration_seconds": 360,
+  "closing_reserve_seconds": 20,
+  "max_probes_per_question": 1,
+  "questions": [
+    {
+      "id": "retry",
+      "criterion": "Correctness under retries",
+      "ask": "A client times out after submitting an order and tries again. How would you prevent a duplicate order?",
+      "anchors": {
+        "0": "Explicitly relies on blind retries or claims a timeout proves the order failed.",
+        "1": "Recognizes duplicates and proposes a stable request identifier or equivalent, but leaves a race.",
+        "2": "Uses a shared atomic guard scoped to the operation and explains how retries receive the original outcome or an in-progress response."
+      },
+      "probes": [
+        {
+          "gap": "concurrency",
+          "when": "The answer proposes a deduplication strategy but leaves concurrency unresolved.",
+          "ask": "You mentioned retries. What happens if two copies of the request reach different servers at the same time?"
+        },
+        {
+          "gap": "retry_result",
+          "when": "The answer prevents duplicate writes but omits what the retry receives.",
+          "ask": "What should the retry receive if the original order was already committed?"
+        }
+      ]
+    },
+    {
+      "id": "latency",
+      "criterion": "Production diagnosis",
+      "ask": "After a release, one endpoint's slowest requests take four seconds. How would you find where the time goes?",
+      "anchors": {
+        "0": "Explicitly treats one unverified cause as certain and rules out investigation.",
+        "1": "Proposes a relevant diagnostic signal, without connecting it to a decision.",
+        "2": "Compares affected and healthy requests or versions, isolates a component with relevant measurements and explains a decision based on the result."
+      },
+      "probes": [
+        {
+          "gap": "test_hypothesis",
+          "when": "The candidate names a cause or tool without explaining how to distinguish causes.",
+          "ask": "What observation would make you rule out your first hypothesis?"
+        },
+        {
+          "gap": "comparison",
+          "when": "The answer names measurements but gives no useful baseline.",
+          "ask": "Which requests would you compare to isolate what changed after the release?"
+        }
+      ]
+    },
+    {
+      "id": "release",
+      "criterion": "Safe change and verification",
+      "ask": "You need to add a required field to a large live table while old and new app versions run together. How would you roll this out?",
+      "anchors": {
+        "0": "Explicitly requires a new value immediately despite incompatible existing writes and no default or other safeguard.",
+        "1": "Describes a compatible first step but omits how to verify readiness for enforcement.",
+        "2": "Explains a compatible transition, how existing and new rows stay valid, and a check before enforcement that accounts for older writers."
+      },
+      "probes": [
+        {
+          "gap": "rollback",
+          "when": "The rollout leaves old writers or rollback compatibility unresolved.",
+          "ask": "What would happen if you rolled the application back halfway through?"
+        },
+        {
+          "gap": "readiness",
+          "when": "The answer describes migration steps without a readiness check.",
+          "ask": "What would you verify before making the field mandatory?"
+        }
+      ]
+    }
+  ],
+  "rules": [
+    "Accept technically equivalent solutions. Anchors describe observable behavior, not keywords.",
+    "Use null for insufficient evidence, compromised capture or a question not reached. Never infer level zero from silence.",
+    "Require verified candidate quotes for every non-null rating. Show conflicting evidence and withhold unresolved ratings.",
+    "A human reviewer makes the final decision.",
+    "Use the first matching approved gap in list order when time permits. Ask at most one technical probe per question."
+  ]
+}

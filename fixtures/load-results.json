@@ -1,0 +1,196 @@
+{
+  "date": "2026-12-19",
+  "machine": "Darwin arm64, 8 CPUs",
+  "seconds": 8,
+  "repeat": 3,
+  "api_processes": 2,
+  "target_p95_ms": 250,
+  "answer_interval": 20.0,
+  "results": [
+    {
+      "sessions": 100,
+      "operations_per_second": 156,
+      "errors": 0,
+      "error_types": {},
+      "generator_cpu": 0.04,
+      "heartbeat": {
+        "count": 400,
+        "median": 4.0,
+        "p95": 5.7,
+        "p99": 24.2
+      },
+      "read": {
+        "count": 400,
+        "median": 3.4,
+        "p95": 4.7,
+        "p99": 31.9
+      },
+      "answer": {
+        "count": 48,
+        "median": 12.8,
+        "p95": 111.8,
+        "p99": 131.6
+      },
+      "page": {
+        "count": 400,
+        "median": 4.5,
+        "p95": 7.3,
+        "p99": 16.1
+      },
+      "sustained": true,
+      "page_p95_runs": [
+        6.5,
+        7.3,
+        8.7
+      ]
+    },
+    {
+      "sessions": 250,
+      "operations_per_second": 387,
+      "errors": 0,
+      "error_types": {},
+      "generator_cpu": 0.07,
+      "heartbeat": {
+        "count": 1000,
+        "median": 3.0,
+        "p95": 5.7,
+        "p99": 69.1
+      },
+      "read": {
+        "count": 1000,
+        "median": 2.5,
+        "p95": 4.5,
+        "p99": 76.0
+      },
+      "answer": {
+        "count": 102,
+        "median": 9.9,
+        "p95": 18.5,
+        "p99": 74.2
+      },
+      "page": {
+        "count": 1000,
+        "median": 3.7,
+        "p95": 7.0,
+        "p99": 92.2
+      },
+      "sustained": true,
+      "page_p95_runs": [
+        6.1,
+        7.0,
+        21.2
+      ]
+    },
+    {
+      "sessions": 500,
+      "operations_per_second": 773,
+      "errors": 0,
+      "error_types": {},
+      "generator_cpu": 0.13,
+      "heartbeat": {
+        "count": 2000,
+        "median": 2.7,
+        "p95": 56.5,
+        "p99": 192.9
+      },
+      "read": {
+        "count": 2000,
+        "median": 2.2,
+        "p95": 16.7,
+        "p99": 186.8
+      },
+      "answer": {
+        "count": 190,
+        "median": 9.2,
+        "p95": 150.8,
+        "p99": 356.3
+      },
+      "page": {
+        "count": 2000,
+        "median": 3.7,
+        "p95": 155.0,
+        "p99": 355.7
+      },
+      "sustained": true,
+      "page_p95_runs": [
+        23.6,
+        155.0,
+        554.3
+      ]
+    },
+    {
+      "sessions": 750,
+      "operations_per_second": 1162,
+      "errors": 0,
+      "error_types": {},
+      "generator_cpu": 0.25,
+      "heartbeat": {
+        "count": 3000,
+        "median": 3.8,
+        "p95": 69.9,
+        "p99": 200.8
+      },
+      "read": {
+        "count": 3000,
+        "median": 3.1,
+        "p95": 67.6,
+        "p99": 200.6
+      },
+      "answer": {
+        "count": 318,
+        "median": 14.2,
+        "p95": 82.4,
+        "p99": 243.5
+      },
+      "page": {
+        "count": 3000,
+        "median": 9.2,
+        "p95": 494.4,
+        "p99": 995.3
+      },
+      "sustained": false,
+      "page_p95_runs": [
+        311.7,
+        494.4,
+        656.2
+      ]
+    },
+    {
+      "sessions": 1000,
+      "operations_per_second": 1267,
+      "errors": 0,
+      "error_types": {},
+      "generator_cpu": 0.37,
+      "heartbeat": {
+        "count": 4000,
+        "median": 12.1,
+        "p95": 190.3,
+        "p99": 407.6
+      },
+      "read": {
+        "count": 4000,
+        "median": 9.8,
+        "p95": 174.1,
+        "p99": 388.9
+      },
+      "answer": {
+        "count": 396,
+        "median": 50.2,
+        "p95": 282.7,
+        "p99": 491.3
+      },
+      "page": {
+        "count": 4000,
+        "median": 2071.0,
+        "p95": 3328.8,
+        "p99": 4407.0
+      },
+      "sustained": false,
+      "page_p95_runs": [
+        1631.0,
+        3328.8,
+        3522.4
+      ]
+    }
+  ]
+}
