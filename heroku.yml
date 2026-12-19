@@ -1,0 +1,17 @@
+build:
+  docker:
+    web: Dockerfile
+release:
+  image: web
+  command:
+    - alembic -c backend/alembic.ini upgrade head
+run:
+  web: bash deploy/heroku-web.sh
+  evaluator:
+    image: web
+    command:
+      - python -m backend.workers.evaluator
+  agent:
+    image: web
+    command:
+      - python -m backend.workers.voice start

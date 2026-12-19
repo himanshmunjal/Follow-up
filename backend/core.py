@@ -59,6 +59,9 @@ voice = env("MODE") == "voice"
 if not env("DATABASE_URL"):
     RUNTIME.mkdir(exist_ok=True)
 url = env("DATABASE_URL", f"sqlite:///{RUNTIME / 'interview.db'}")
+# Heroku supplies postgres://, which SQLAlchemy does not accept.
+if url.startswith("postgres://"):
+    url = url.replace("postgres://", "postgresql+psycopg://", 1)
 local = url.startswith("sqlite")
 # Each voice job is its own process, so keep per-process pools small there.
 engine = create_engine(

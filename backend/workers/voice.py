@@ -74,7 +74,13 @@ class Server(agents.AgentServer):
 
 
 # Hand over quickly on redeploy. The replacement worker resumes from the database.
-server = Server(setup_fnc=prewarm, drain_timeout=5)
+# Small hosts run out of memory with the default of one idle process per core.
+idle = os.getenv("IDLE_PROCESSES")
+server = Server(
+    setup_fnc=prewarm,
+    drain_timeout=5,
+    **({"num_idle_processes": int(idle)} if idle else {}),
+)
 
 
 def checkpoint(sid, generation=None, online=False, draft=None, samples=None):
