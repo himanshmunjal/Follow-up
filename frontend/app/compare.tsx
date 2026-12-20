@@ -125,6 +125,62 @@ export function Compare({
   );
 }
 
+export function Confirm({
+  label,
+  title,
+  detail,
+  action,
+}: {
+  label: string;
+  title: string;
+  detail: string;
+  action: () => Promise<void>;
+}) {
+  const [asking, ask] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, fail] = useState("");
+  if (!asking)
+    return (
+      <button type="button" className="danger" onClick={() => ask(true)}>
+        {label}
+      </button>
+    );
+  return (
+    <aside role="alertdialog" aria-label="Confirm deletion">
+      <strong>{title}</strong>
+      <p>{detail}</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="row">
+        <button
+          type="button"
+          className="danger"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            fail("");
+            try {
+              await action();
+            } catch (e) {
+              fail(String(e));
+            }
+            setBusy(false);
+          }}
+        >
+          Delete permanently
+        </button>
+        <button
+          type="button"
+          className="soft"
+          disabled={busy}
+          onClick={() => ask(false)}
+        >
+          Keep
+        </button>
+      </div>
+    </aside>
+  );
+}
+
 export function Erase({
   id,
   candidate,
@@ -134,47 +190,15 @@ export function Erase({
   candidate: string;
   onDone: () => Promise<void>;
 }) {
-  const [asking, ask] = useState(false),
-    [busy, setBusy] = useState(false),
-    [error, fail] = useState("");
-  if (!asking)
-    return (
-      <button className="danger" onClick={() => ask(true)}>
-        Delete candidate data
-      </button>
-    );
   return (
-    <aside role="alertdialog" aria-label="Confirm deletion">
-      <strong>Delete everything for {candidate}?</strong>
-      <p>
-        This permanently removes the transcript, ratings, activity notes and
-        hiring decisions, and cancels the invitation link. It cannot be undone.
-        An interview in progress will end. Speech and language providers keep
-        their own records under their own policies.
-      </p>
-      {error && <p role="alert">{error}</p>}
-      <div className="row">
-        <button
-          className="danger"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            fail("");
-            try {
-              await api("report/" + id, undefined, "DELETE");
-              await onDone();
-            } catch (e) {
-              fail(String(e));
-              setBusy(false);
-            }
-          }}
-        >
-          Delete permanently
-        </button>
-        <button className="soft" disabled={busy} onClick={() => ask(false)}>
-          Keep
-        </button>
-      </div>
-    </aside>
+    <Confirm
+      label="Delete candidate data"
+      title={"Delete everything for " + candidate + "?"}
+      detail="This permanently removes the transcript, ratings, activity notes and hiring decisions, and cancels the invitation link. It cannot be undone. An interview in progress will end. Speech and language providers keep their own records under their own policies."
+      action={async () => {
+        await api("report/" + id, undefined, "DELETE");
+        await onDone();
+      }}
+    />
   );
 }

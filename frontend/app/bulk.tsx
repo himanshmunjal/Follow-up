@@ -194,8 +194,15 @@ export function Bulk({
           <aside role="status">
             {result.created} of {result.rows.length} links created. Save the
             Excel file now: links cannot be shown again after you leave this
-            page. Each must be opened within {days} {days === 1 ? "day" : "days"}
-            .
+            page.{" "}
+            {result.rows.some((r) => r.time)
+              ? "Each link works until a day after its time slot, or for " +
+                days +
+                (days === 1 ? " day" : " days") +
+                " if that is longer."
+              : "Each must be opened within " +
+                days +
+                (days === 1 ? " day." : " days.")}
             <p>
               <button onClick={() => download(result.file)}>
                 Download Excel file

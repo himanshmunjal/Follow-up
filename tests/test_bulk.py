@@ -1,7 +1,9 @@
 import base64
 import io
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import test_app  # noqa: F401  Sets the isolated environment.
 from fastapi.testclient import TestClient
@@ -122,11 +124,58 @@ class Bulk(unittest.TestCase):
             (-1, {}, "later start"),
             (1, dict(opens="09:00", closes="09:30"), "too short"),
             (1, dict(opens="17:00", closes="09:00"), "too short"),
-            (1, dict(opens="09:00", closes="10:00"), "fit before the links expire"),
+            (20, dict(opens="09:00", closes="10:00"), "must start before"),
         ]:
             res = self.plan(20, days=days, **extra)
             self.assertEqual(res.status_code, 422)
             self.assertIn(text, res.json()["detail"])
+        self.assertEqual(self.sessions(), [])
+
+    def test_link_lasts_until_its_slot(self):
+        """A slot can be later than the usual seven days for opening a link."""
+        res = self.plan(2, days=10)
+        self.assertEqual(res.status_code, 200, res.text)
+        row = res.json()["rows"][0]
+        self.assertNotIn("ends", row)
+        real = time.time
+        sid = next(s["id"] for s in self.sessions() if "Student 1" in s["ref"])
+        token = row["link"].split("/")[-1]
+        link = self.staff.post("/api/reissue", json=dict(sid=sid)).json()
+        self.assertEqual(self.open(token, "s1@example.com"), 410)
+        token = link.split("/")[-1]
+        with patch("backend.core.time.time", lambda: real() + 12 * 86400):
+            self.assertEqual(self.open(token, "s1@example.com"), 410)
+        with patch("backend.core.time.time", lambda: real() + 10 * 86400):
+            self.assertEqual(self.open(token, "s1@example.com"), 200)
+
+    def test_delete_candidates_and_template(self):
+        self.send(sheet(klass(5)), 5)
+        other = self.staff.post("/api/roles", json=self.body).json()
+        self.staff.post("/api/invite", json=dict(role=other, ref="Keep"))
+        every = self.staff.get("/api/workspace").json()["sessions"]
+        keep = next(s["id"] for s in every if s["role"] == other)
+        mine = [s["id"] for s in self.sessions()]
+        guest = TestClient(app)
+        for res in (
+            guest.post("/api/candidates/delete", json=dict(role=self.role, ids=mine)),
+            guest.delete("/api/roles/" + self.role),
+        ):
+            self.assertEqual(res.status_code, 401)
+        # Someone from another interview is never deleted.
+        body = dict(role=self.role, ids=mine[:3] + [keep])
+        res = self.staff.post("/api/candidates/delete", json=body)
+        self.assertEqual(res.json(), 3)
+        self.assertEqual({s["id"] for s in self.sessions()}, set(mine[3:]))
+        self.assertEqual(
+            self.staff.delete("/api/roles/" + self.role).status_code, 200
+        )
+        self.assertEqual(
+            self.staff.delete("/api/roles/" + self.role).status_code, 404
+        )
+        shown = self.staff.get("/api/workspace").json()
+        self.assertNotIn(self.role, [r["id"] for r in shown["roles"]])
+        self.assertIn(other, [r["id"] for r in shown["roles"]])
+        self.assertIn(keep, [s["id"] for s in shown["sessions"]])
         self.assertEqual(self.sessions(), [])
 
     def test_no_slots_by_default(self):

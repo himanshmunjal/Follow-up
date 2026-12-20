@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import { backTo, navigate, recruiterRoute, usePath } from "./routing";
 import { Builder } from "./builder";
 import { Bulk } from "./bulk";
-import { Compare, Erase } from "./compare";
+import { Compare, Confirm, Erase } from "./compare";
 import { api, ApiError, Report } from "./shared";
 function Identity({ state }: { state: any }) {
   const who = state.identity;
@@ -37,6 +37,7 @@ export default function Home() {
     [error, X] = useState(""),
     [report, S] = useState<any>(),
     [metrics, M] = useState<any>();
+  const [picked, pick] = useState<string[]>([]);
   const generation = useRef(0);
   const [lastRole, rememberRole] = useState("");
   const previousRole =
@@ -128,6 +129,8 @@ export default function Home() {
     if (ws && ["/", "/login", "/interviews"].includes(path))
       navigate(list, true);
   }, [path, !!ws, ws === undefined, list]);
+  // A selection belongs to one interview.
+  useEffect(() => pick([]), [role]);
   useEffect(() => {
     X("");
     if (route?.view !== "list") L("");
@@ -349,6 +352,18 @@ export default function Home() {
     );
   }
   const current = ws.sessions.find((s: any) => s.role === role);
+  const people = ws.sessions.filter((s: any) => s.role === role);
+  // Ignore anyone who was deleted elsewhere since being selected.
+  const chosen = people.filter((s: any) => picked.includes(s.id));
+  const count = (n: number) => n + (n === 1 ? " candidate" : " candidates");
+  const live = (list: any[]) => {
+    const n = list.filter((s) =>
+      ["Joining", "Active", "Closing"].includes(s.status),
+    ).length;
+    return n
+      ? ` ${n} ${n === 1 ? "interview is" : "interviews are"} in progress and will end.`
+      : "";
+  };
   async function invite(ref: string, email: string) {
     L("");
     const url = await api("invite", { ref, role, email });
@@ -420,6 +435,24 @@ export default function Home() {
           >
             Edit as new interview
           </button>
+        )}
+        {active && (
+          <Confirm
+            key={role}
+            label={
+              active.rubric.personalized ? "Delete interview" : "Delete template"
+            }
+            title={`Delete ${active.rubric.role} and ${count(people.length)}?`}
+            detail={
+              "This permanently removes the questions and, for every candidate in it, the transcript, ratings and hiring decisions. Their invitation links stop working. It cannot be undone." +
+              live(people)
+            }
+            action={async () => {
+              await api("roles/" + role, undefined, "DELETE");
+              await refresh();
+              navigate("/interviews", true);
+            }}
+          />
         )}
       </div>
       {active ? (
@@ -518,10 +551,56 @@ export default function Home() {
                 </button>
               )}
           </div>
-          {ws.sessions
-            .filter((s: any) => s.role === role)
-            .map((s: any) => (
+          {people.length > 1 && (
+            <div className="row">
+              <label>
+                <input
+                  type="checkbox"
+                  style={{ width: "auto" }}
+                  checked={chosen.length === people.length}
+                  onChange={(e) =>
+                    pick(e.target.checked ? people.map((s: any) => s.id) : [])
+                  }
+                />{" "}
+                Select all {people.length}
+              </label>
+              {chosen.length > 0 && (
+                <Confirm
+                  label={"Delete selected (" + chosen.length + ")"}
+                  title={`Delete everything for ${count(chosen.length)}?`}
+                  detail={
+                    "This permanently removes their transcripts, ratings, activity notes and hiring decisions, and cancels their invitation links. The questions are kept. It cannot be undone." +
+                    live(chosen)
+                  }
+                  action={async () => {
+                    await api("candidates/delete", {
+                      role,
+                      ids: chosen.map((s: any) => s.id),
+                    });
+                    pick([]);
+                    await refresh();
+                  }}
+                />
+              )}
+            </div>
+          )}
+          {people.map((s: any) => (
               <article className="row" key={s.id}>
+                {people.length > 1 && (
+                  <input
+                    type="checkbox"
+                    aria-label={"Select " + s.ref}
+                    style={{ width: "auto", flex: "none" }}
+                    checked={picked.includes(s.id)}
+                    onChange={(e) =>
+                      pick(
+                        e.target.checked
+                          ? [...picked, s.id]
+                          : picked.filter((id) => id !== s.id),
+                      )
+                    }
+                  />
+                )}
                 <strong>{s.ref}</strong>
                 <span className="tag">
                   {s.status}

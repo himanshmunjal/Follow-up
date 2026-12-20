@@ -23,6 +23,7 @@ from backend.core import (
     change,
     delete,
     digest,
+    drop_unused,
     erase,
     engine,
     env,
@@ -311,6 +312,16 @@ class Invite(Contact):
     role: str
 
 
+def valid_from(slot=None):
+    """Issue time for a link. A booked link lasts until a day after its slot."""
+    now = time.time()
+    return max(now, slot + DAY - INVITE_DAYS * DAY) if slot else now
+
+
+# Leaves a week to review the last interviews before records are deleted.
+BOOK_DAYS = max(INVITE_DAYS, RETENTION_DAYS - 7)
+
+
 def create_link(db, rid, ref, email=None):
     token, sid = uid(), uid()
     db.execute(
@@ -440,9 +451,11 @@ def invite_bulk(
                 closes,
                 gap,
                 zone,
-                time.time() + INVITE_DAYS * DAY,
+                time.time() + BOOK_DAYS * DAY,
             )
-            for row, slot in zip((r for r in rows if r["link"]), times):
+            for row, new, slot in zip((r for r in rows if r["link"]), fresh, times):
+                ends = slot.pop("ends")
+                new["state"].update(slot=ends, invited=valid_from(ends))
                 row.update(slot)
         if stale:
             db.execute(delete(sessions).where(sessions.c.id.in_(stale)))
@@ -467,7 +480,7 @@ def reissue(body: Reissue):
     with tx() as db:
         s, _ = read(db, body.sid)
         require(s["status"] in ("Invited", "Consented", "Joining", "Active"))
-        s["invited"] = time.time()
+        s["invited"] = valid_from(s.get("slot"))
         s.pop("gate", None)
         save(db, s)
         db.execute(
@@ -946,6 +959,37 @@ def evaluate_again(sid: str):
         s, _ = read(db, sid)
         require(s["status"] in ("Ready", "Needs review"))
         reevaluate(db, s)
+
+
+class Selection(Form):
+    role: str
+    ids: list[str] = Field(min_length=1, max_length=2000)
+
+
+@app.post("/api/candidates/delete", dependencies=staff)
+def delete_candidates(body: Selection):
+    """Erase several candidates of one interview. Returns how many."""
+    with tx() as db:
+        gone = db.execute(
+            delete(sessions).where(
+                sessions.c.role == body.role, sessions.c.id.in_(body.ids)
+            )
+        )
+        drop_unused(db)
+        return gone.rowcount
+
+
+@app.delete("/api/roles/{rid}", dependencies=staff)
+def delete_role(rid: str):
+    """Erase an interview, its questions and every candidate in it."""
+    with tx() as db:
+        # The lock stops a link being created for it at the same time.
+        require(
+            db.scalar(select(roles.c.id).where(roles.c.id == rid).with_for_update()),
+            404,
+        )
+        db.execute(delete(sessions).where(sessions.c.role == rid))
+        db.execute(delete(roles).where(roles.c.id == rid))
 
 
 @app.delete("/api/report/{sid}", dependencies=staff)

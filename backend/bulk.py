@@ -135,7 +135,7 @@ def clock(at):
 def slots(count, minutes, first, opens, closes, gap, zone, limit):
     """Back-to-back times from `first`, carried over to the next day when full.
 
-    `zone` is minutes ahead of UTC and `limit` is when unopened links expire.
+    `zone` is minutes ahead of UTC and `limit` is the latest allowed start.
     """
     tz = timezone(timedelta(minutes=zone))
     day = datetime.combine(first, opens, tz)
@@ -157,12 +157,17 @@ def slots(count, minutes, first, opens, closes, gap, zone, limit):
         if at.timestamp() >= limit:
             raise HTTPException(
                 422,
-                f"No links were created. Only {len(made)} of {count} interviews fit "
-                "before the links expire. Start earlier, use longer daily hours or "
-                "invite fewer students at a time.",
+                f"No links were created. Interviews must start before "
+                f"{datetime.fromtimestamp(limit, tz):%d %b %Y}, so only {len(made)} of "
+                f"{count} fit. Start earlier, use longer daily hours or invite fewer "
+                "students at a time.",
             )
         made.append(
-            dict(date=at.strftime("%a %d %b %Y"), time=f"{clock(at)} - {clock(end)}")
+            dict(
+                date=at.strftime("%a %d %b %Y"),
+                time=f"{clock(at)} - {clock(end)}",
+                ends=end.timestamp(),
+            )
         )
         at = end + timedelta(minutes=gap)
     return made
