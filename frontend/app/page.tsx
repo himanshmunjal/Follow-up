@@ -5,6 +5,30 @@ import { Builder } from "./builder";
 import { Bulk } from "./bulk";
 import { Compare, Erase } from "./compare";
 import { api, ApiError, Report } from "./shared";
+function Identity({ state }: { state: any }) {
+  const who = state.identity;
+  return (
+    <article>
+      <small>Who took this interview</small>
+      {who?.name && (
+        <p>
+          <strong>{who.name}</strong> · {who.email}
+          {state.name &&
+            state.name.trim().toLowerCase() !== who.name.trim().toLowerCase() &&
+            " · invited as " + state.name}
+        </p>
+      )}
+      <p>
+        {who?.check === "code"
+          ? "Confirmed with a code sent to the invited email address."
+          : who?.check === "email"
+            ? "Entered the invited email address. No code was sent, so someone who knew the address could also have entered it."
+            : "Identity was not checked, because no email was registered for this link."}
+      </p>
+    </article>
+  );
+}
+
 export default function Home() {
   const path = usePath();
   const route = recruiterRoute(path);
@@ -200,6 +224,7 @@ export default function Home() {
         </button>
         <h1>{selected.ref}</h1>
         {message}
+        <Identity state={selected.state} />
         <Report key={sid} data={selected} />
         {["Ready", "Needs review"].includes(selected.state.status) && (
           <button
@@ -287,7 +312,13 @@ export default function Home() {
         <button className="soft" onClick={() => backTo(list)}>
           ← Candidates
         </button>
-        <Bulk key={role} role={role} days={ws.invite_days} onDone={refresh} />
+        <Bulk
+          key={role}
+          role={role}
+          minutes={active.rubric.duration_seconds / 60}
+          days={ws.invite_days}
+          onDone={refresh}
+        />
       </>
     );
   if (route.view === "builder") {
@@ -318,9 +349,9 @@ export default function Home() {
     );
   }
   const current = ws.sessions.find((s: any) => s.role === role);
-  async function invite(ref: string) {
+  async function invite(ref: string, email: string) {
     L("");
-    const url = await api("invite", { ref, role });
+    const url = await api("invite", { ref, role, email });
     L(url);
     await navigator.clipboard?.writeText(url).catch(() => {});
     await refresh();
@@ -428,11 +459,22 @@ export default function Home() {
                 className="row"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const ref = String(new FormData(e.currentTarget).get("ref"));
-                  run(() => invite(ref));
+                  const form = new FormData(e.currentTarget);
+                  run(() =>
+                    invite(String(form.get("ref")), String(form.get("email"))),
+                  );
                 }}
               >
                 <input name="ref" required placeholder="Candidate reference" />
+                <input
+                  name="email"
+                  type="email"
+                  required
+                  maxLength={254}
+                  pattern="[^\s@]+@[^\s@]+\.[^\s@]+"
+                  title="Enter a full email address"
+                  placeholder="Candidate email"
+                />
                 <button>Create and copy link</button>
               </form>
             )}

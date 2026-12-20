@@ -5,13 +5,13 @@ import hmac
 import json
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import date, time as daytime, timedelta
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Request, Response, UploadFile, HTTPException
 from fastapi import Form as FormField
 from fastapi.responses import StreamingResponse
-from backend import bulk, drafting
+from backend import bulk, drafting, mail
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.core import (
@@ -233,7 +233,7 @@ class Role(Form):
     def snapshot(self):
         return {
             **seed,
-            **self.model_dump(exclude={"ref"}),
+            **self.model_dump(exclude={"ref", "email"}),
             "duration_seconds": self.duration_minutes * 60,
             "max_probes_per_question": 3,
             "rules": [r for r in seed["rules"] if "technical probe" not in r]
@@ -294,12 +294,24 @@ def publish(body: Role):
     return rid
 
 
-class Invite(Form):
+class Contact(Form):
+    # The only address that can open the invitation.
+    email: str | None = Field(default=None, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def valid(cls, value):
+        if value is not None and not bulk.EMAIL.fullmatch(value):
+            raise ValueError("Check the email address")
+        return value
+
+
+class Invite(Contact):
     ref: str
     role: str
 
 
-def create_link(db, rid, ref):
+def create_link(db, rid, ref, email=None):
     token, sid = uid(), uid()
     db.execute(
         insert(sessions).values(
@@ -308,13 +320,13 @@ def create_link(db, rid, ref):
             ref=ref,
             invite=digest(token),
             created=time.time(),
-            state=dict(id=sid, status="Invited"),
+            state=dict(id=sid, status="Invited", email=email),
         )
     )
     return origin + "/i/" + token
 
 
-class Approval(Role):
+class Approval(Contact, Role):
     ref: str = Field(max_length=120)
 
 
@@ -324,7 +336,7 @@ def approve(body: Approval):
     rubric = {**body.snapshot(), "personalized": True}
     with tx() as db:
         db.execute(insert(roles).values(id=rid, owner="recruiter", rubric=rubric))
-        url = create_link(db, rid, body.ref)
+        url = create_link(db, rid, body.ref, body.email)
     return {"id": rid, "url": url}
 
 
@@ -335,21 +347,24 @@ def invite(body: Invite):
             select(roles.c.rubric).where(roles.c.id == body.role).with_for_update()
         )
         require(rubric, 404)
-        changed = db.execute(
-            delete(sessions).where(
-                sessions.c.role == body.role,
-                sessions.c.ref == body.ref,
-                sessions.c.invite.is_not(None),
-                # A reissued link can belong to an interview in progress.
-                sessions.c.state["status"].as_string() == "Invited",
-            )
+        unused = (
+            (sessions.c.role == body.role)
+            & (sessions.c.ref == body.ref)
+            & sessions.c.invite.is_not(None)
+            # A reissued link can belong to an interview in progress.
+            & (sessions.c.state["status"].as_string() == "Invited")
         )
+        # Replacing a link must not silently drop its identity check.
+        before = db.scalar(select(sessions.c.state).where(unused)) or {}
+        changed = db.execute(delete(sessions).where(unused))
         if rubric.get("personalized") and changed.rowcount != 1:
             raise HTTPException(
                 409,
                 "This interview belongs to one candidate. Create a new interview for another candidate.",
             )
-        return create_link(db, body.role, body.ref)
+        return create_link(
+            db, body.role, body.ref, body.email or before.get("email")
+        )
 
 
 @app.post("/api/invite/bulk", dependencies=staff)
@@ -358,8 +373,16 @@ def invite_bulk(
     role: str = FormField(),
     count: int = FormField(ge=1, le=bulk.MAX_ROWS),
     replace: bool = FormField(False),
+    first: date | None = FormField(None),
+    opens: daytime = FormField(daytime(9)),
+    closes: daytime = FormField(daytime(17)),
+    gap: int = FormField(0, ge=0, le=120),
+    zone: int = FormField(0, ge=-720, le=840),
 ):
-    """Create one link per student in an uploaded list, or none at all."""
+    """Create one link per student in an uploaded list, or none at all.
+
+    With a first date, each new link also gets its own time in the sheet.
+    """
     people = bulk.students(file, count)
     rows, fresh, stale = [], [], []
     with tx() as db:
@@ -405,9 +428,22 @@ def invite_bulk(
                     ref=bulk.reference(name, email),
                     invite=digest(token),
                     created=time.time(),
-                    state=dict(id=sid, status="Invited"),
+                    state=dict(id=sid, status="Invited", email=email, name=name),
                 )
             )
+        if first:
+            times = bulk.slots(
+                len(fresh),
+                rubric["duration_seconds"] // 60,
+                first,
+                opens,
+                closes,
+                gap,
+                zone,
+                time.time() + INVITE_DAYS * DAY,
+            )
+            for row, slot in zip((r for r in rows if r["link"]), times):
+                row.update(slot)
         if stale:
             db.execute(delete(sessions).where(sessions.c.id.in_(stale)))
         if fresh:
@@ -416,7 +452,7 @@ def invite_bulk(
         rows=rows,
         created=len(fresh),
         # Links are stored only as hashes, so this is the one chance to save them.
-        file=base64.b64encode(bulk.workbook(rows)).decode(),
+        file=base64.b64encode(bulk.workbook(rows, zone if first else None)).decode(),
     )
 
 
@@ -432,6 +468,7 @@ def reissue(body: Reissue):
         s, _ = read(db, body.sid)
         require(s["status"] in ("Invited", "Consented", "Joining", "Active"))
         s["invited"] = time.time()
+        s.pop("gate", None)
         save(db, s)
         db.execute(
             update(sessions)
@@ -441,23 +478,138 @@ def reissue(body: Reissue):
     return origin + "/i/" + token
 
 
-class Token(Form):
+class Identity(Form):
     token: str
+    name: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=254)
+
+
+class Redeem(Identity):
+    code: str | None = Field(default=None, max_length=12)
+    confirm: bool = False
+
+
+TRIES, LOCK = 5, 900  # Wrong emails or codes before a 15-minute pause.
+CODES, CODE_LIFE, CODE_WAIT = 5, 600, 60
+
+
+def invited(db, token):
+    """Lock an unopened invitation. Returns its state and registered email."""
+    row = db.execute(
+        select(sessions)
+        .where(
+            sessions.c.invite == digest(token),
+            issued() > time.time() - INVITE_DAYS * DAY,
+        )
+        .with_for_update()
+    ).first()
+    require(row, 410)
+    # Links made before emails were stored separately keep them in the reference.
+    return row.state, row.state.get("email") or bulk.address(row.ref)
+
+
+def locked(gate):
+    recent = [at for at in gate.get("wrong", []) if at > time.time() - LOCK]
+    gate["wrong"] = recent
+    return len(recent) >= TRIES
+
+
+def mismatch(s, email, body):
+    """Count and describe a failed check. The caller saves the count, then raises."""
+    gate = s.setdefault("gate", {})
+    if locked(gate):
+        return 429, "Too many attempts. Try again in 15 minutes."
+    if not body.name or not body.email:
+        return 422, "Enter your full name and email address."
+    if body.email.casefold() != email.casefold():
+        gate["wrong"].append(time.time())
+        return (
+            403,
+            "This email does not match the invitation. Use the address you were "
+            "invited with, or contact the recruiter.",
+        )
+
+
+@app.post("/api/identify")
+def identify(body: Identity):
+    """Check who opened the link. Emails a code when mail is configured."""
+    code = None
+    with tx() as db:
+        s, email = invited(db, body.token)
+        if not email:
+            return dict(code=False)
+        problem, now = mismatch(s, email, body), time.time()
+        gate = s["gate"]
+        if not problem and mail.enabled():
+            if now < gate.get("sent", 0) + CODE_WAIT:
+                problem = 429, "Wait a minute before asking for another code."
+            elif gate.get("codes", 0) >= CODES:
+                problem = 429, "Too many codes sent. Ask the recruiter for a new link."
+            else:
+                code = f"{secrets.randbelow(10**6):06}"
+                gate.update(
+                    code=digest(body.token + code),
+                    sent=now,
+                    codes=gate.get("codes", 0) + 1,
+                )
+        save(db, s)
+    if problem:
+        raise HTTPException(*problem)
+    if code:
+        try:
+            mail.send(
+                email,
+                "Your interview code",
+                f"Your code is {code}. It works for 10 minutes.\n\n"
+                "Enter it on the interview page to start. Do not share it. If you did "
+                "not open an interview invitation, ignore this email.\n",
+            )
+        except Exception as exc:
+            print("mail", type(exc).__name__, flush=True)
+            with tx() as db:
+                s, _ = invited(db, body.token)
+                s["gate"].update(sent=0, code=None, codes=s["gate"]["codes"] - 1)
+                save(db, s)
+            raise HTTPException(
+                502, "Could not send the code. Try again or contact the recruiter."
+            ) from None
+    return dict(code=bool(code))
 
 
 @app.post("/api/redeem")
-def redeem(body: Token, res: Response):
-    new = uid()
+def redeem(body: Redeem, res: Response):
+    new, now = uid(), time.time()
     with tx() as db:
-        changed = db.execute(
-            update(sessions)
-            .where(
-                sessions.c.invite == digest(body.token),
-                issued() > time.time() - INVITE_DAYS * DAY,
+        s, email = invited(db, body.token)
+        problem, check = None, "none"
+        if email:
+            problem, check = mismatch(s, email, body), "email"
+            gate = s["gate"]
+            if not problem and not body.confirm:
+                problem = 422, "Confirm that you are the invited candidate."
+            if not problem and mail.enabled():
+                check = "code"
+                if not gate.get("code") or now > gate["sent"] + CODE_LIFE:
+                    problem = 403, "This code has expired. Ask for a new one."
+                elif not secrets.compare_digest(
+                    gate["code"], digest(body.token + (body.code or ""))
+                ):
+                    gate["wrong"].append(now)
+                    problem = 403, "That code is not correct. Check the latest email."
+        if not problem:
+            s.pop("gate", None)
+            s["identity"] = dict(
+                name=body.name, email=body.email, check=check, at=now
             )
-            .values(invite=None, cookie=digest(new))
-        )
-        require(changed.rowcount == 1, 410)
+        save(db, s)
+        if not problem:
+            db.execute(
+                update(sessions)
+                .where(sessions.c.id == s["id"])
+                .values(invite=None, cookie=digest(new))
+            )
+    if problem:
+        raise HTTPException(*problem)
     cookie(res, "candidate", new)
 
 
@@ -747,6 +899,7 @@ def report(sid: str):
         result = db.scalar(select(jobs.c.result).where(jobs.c.sid == sid))
         if result and "items" not in result:
             result = None  # Scoring is still retrying some questions.
+        s.pop("gate", None)
         return dict(
             state=s,
             rubric=r,

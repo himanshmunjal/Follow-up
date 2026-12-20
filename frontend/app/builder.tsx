@@ -91,6 +91,7 @@ export function Builder({
   const [job, setJob] = useState("");
   const [level, setLevel] = useState("");
   const [ref, setRef] = useState(reference ?? "");
+  const [email, setEmail] = useState("");
   const [questions, setQuestions] = useState<Question[]>(() =>
     structuredClone(initial?.questions ?? []),
   );
@@ -316,6 +317,7 @@ export function Builder({
               role,
               duration_minutes: duration,
               ref: ref.trim() || "Candidate-" + crypto.randomUUID().slice(0, 8),
+              email: email.trim(),
               questions,
             });
             onApproved(result.id, result.url);
@@ -470,7 +472,7 @@ export function Builder({
                   Remove names, contact details and sensitive information.
                   Generate sends both texts, the role and duration to Gnani in
                   batches of up to five questions. The app stores only the
-                  approved interview and candidate reference.
+                  approved interview, candidate reference and email.
                 </p>
               </>
             )}
@@ -506,6 +508,19 @@ export function Builder({
                     Approval locks these questions and creates a private
                     invitation for one candidate.
                   </p>
+                  <label>
+                    Candidate email (only this person can open the link)
+                    <input
+                      name="email"
+                      type="email"
+                      required
+                      maxLength={254}
+                      pattern="[^\s@]+@[^\s@]+\.[^\s@]+"
+                      title="Enter a full email address"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                  </label>
                   <label>
                     Candidate reference (optional)
                     <input

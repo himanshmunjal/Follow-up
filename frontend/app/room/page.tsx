@@ -251,7 +251,7 @@ export default function RoomPage() {
               ? "LiveKit carries audio. Gnani processes speech and the words you say."
               : "This rehearsal uses typed answers."}{" "}
             Processing details · {s.processors?.replace(/\.+$/, "")}. The app
-            stores your reference, consent, transcript, timings, assessments and
+            stores your name, email, reference, consent, transcript, timings, assessments and
             review for up to {s.retention_days}{" "}
             {s.retention_days === 1 ? "day" : "days"} from invitation. No audio
             is saved for replay. Flag transcription problems during the session

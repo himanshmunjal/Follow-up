@@ -1,6 +1,7 @@
 import base64
 import io
 import unittest
+from datetime import datetime, timedelta, timezone
 
 import test_app  # noqa: F401  Sets the isolated environment.
 from fastapi.testclient import TestClient
@@ -8,6 +9,8 @@ from openpyxl import Workbook, load_workbook
 
 from backend.api import app
 from backend.core import seed
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def sheet(rows):
@@ -54,28 +57,83 @@ class Bulk(unittest.TestCase):
         self.assertEqual(rows[0][:3], ("Name", "Email", "Interview link"))
         self.assertEqual(rows[100][:2], ("Student 100", "s100@example.com"))
         token = rows[100][2].split("/")[-1]
-        guest = TestClient(app)
-        self.assertEqual(
-            guest.post("/api/redeem", json=dict(token=token)).status_code, 200
-        )
+        self.assertEqual(self.open(token, "s100@example.com"), 200)
+
+    def open(self, token, email):
+        body = dict(token=token, name="Student", email=email, confirm=True)
+        return TestClient(app).post("/api/redeem", json=body).status_code
 
     def test_repeat_upload_keeps_links(self):
         first = self.send(sheet(klass(2)), 2).json()["rows"]
         token = first[0]["link"].split("/")[-1]
         again = self.send(sheet(klass(3)), 3).json()
         self.assertEqual([bool(r["link"]) for r in again["rows"]], [False, False, True])
-        guest = TestClient(app)
-        self.assertEqual(
-            guest.post("/api/redeem", json=dict(token=token)).status_code, 200
-        )
+        self.assertEqual(self.open(token, "S1@example.com"), 200)
         # Student 1 has opened the link, so only the unopened ones are replaced.
         swap = self.send(sheet(klass(3)), 3, replace="true").json()
         self.assertEqual([bool(r["link"]) for r in swap["rows"]], [False, True, True])
         old = first[1]["link"].split("/")[-1]
-        self.assertEqual(
-            guest.post("/api/redeem", json=dict(token=old)).status_code, 410
-        )
+        self.assertEqual(self.open(old, "s2@example.com"), 410)
         self.assertEqual(len(self.sessions()), 3)
+
+    def plan(self, n, days=1, **extra):
+        first = (datetime.now(IST) + timedelta(days=days)).date()
+        return self.send(
+            sheet(klass(n)), n, first=first.isoformat(), zone=330, **extra
+        )
+
+    def role_of(self, minutes):
+        return self.staff.post(
+            "/api/roles", json=dict(self.body, duration_minutes=minutes)
+        ).json()
+
+    def test_time_slots(self):
+        self.role = self.role_of(20)
+        res = self.plan(100, opens="09:00", closes="17:00")
+        self.assertEqual(res.status_code, 200, res.text)
+        rows = res.json()["rows"]
+        self.assertEqual(
+            [r["time"] for r in rows[:3]],
+            ["9:00 AM - 9:20 AM", "9:20 AM - 9:40 AM", "9:40 AM - 10:00 AM"],
+        )
+        # 24 interviews fill eight hours, then the next day starts at nine.
+        self.assertEqual(rows[23]["time"], "4:40 PM - 5:00 PM")
+        self.assertEqual(rows[24]["time"], "9:00 AM - 9:20 AM")
+        self.assertNotEqual(rows[23]["date"], rows[24]["date"])
+        self.assertEqual(len({(r["date"], r["time"]) for r in rows}), 100)
+        out = load_workbook(
+            io.BytesIO(base64.b64decode(res.json()["file"]))
+        ).active
+        self.assertEqual(out["F1"].value, "Interview time (UTC+05:30)")
+        self.assertEqual(out["F2"].value, "9:00 AM - 9:20 AM")
+        # Only new students take a slot when the list is uploaded again.
+        again = self.plan(101, days=6).json()["rows"]
+        self.assertNotIn("time", again[0])
+        self.assertEqual(again[100]["time"], "9:00 AM - 9:20 AM")
+
+    def test_slot_length_break_and_limits(self):
+        self.role = self.role_of(10)
+        rows = self.plan(2, gap=5).json()["rows"]
+        self.assertEqual(
+            [r["time"] for r in rows], ["9:00 AM - 9:10 AM", "9:15 AM - 9:25 AM"]
+        )
+        self.role = self.role_of(60)
+        for days, extra, text in [
+            (-1, {}, "later start"),
+            (1, dict(opens="09:00", closes="09:30"), "too short"),
+            (1, dict(opens="17:00", closes="09:00"), "too short"),
+            (1, dict(opens="09:00", closes="10:00"), "fit before the links expire"),
+        ]:
+            res = self.plan(20, days=days, **extra)
+            self.assertEqual(res.status_code, 422)
+            self.assertIn(text, res.json()["detail"])
+        self.assertEqual(self.sessions(), [])
+
+    def test_no_slots_by_default(self):
+        body = self.send(sheet(klass(1)), 1).json()
+        self.assertNotIn("time", body["rows"][0])
+        out = load_workbook(io.BytesIO(base64.b64decode(body["file"]))).active
+        self.assertEqual(out.max_column, 4)
 
     def test_rejects_bad_lists(self):
         head = ["Name", "Email"]

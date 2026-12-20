@@ -3,6 +3,7 @@
 import csv
 import io
 import re
+from datetime import datetime, timedelta, timezone
 from zipfile import ZipFile
 
 from fastapi import HTTPException, UploadFile
@@ -127,20 +128,70 @@ def address(ref):
     return match and match[1].casefold()
 
 
-def workbook(rows):
+def clock(at):
+    return at.strftime("%I:%M %p").lstrip("0")
+
+
+def slots(count, minutes, first, opens, closes, gap, zone, limit):
+    """Back-to-back times from `first`, carried over to the next day when full.
+
+    `zone` is minutes ahead of UTC and `limit` is when unopened links expire.
+    """
+    tz = timezone(timedelta(minutes=zone))
+    day = datetime.combine(first, opens, tz)
+    if day <= datetime.now(tz):
+        raise HTTPException(422, "No links were created. Choose a later start.")
+    if datetime.combine(first, closes, tz) < day + timedelta(minutes=minutes):
+        raise HTTPException(
+            422,
+            f"No links were created. The daily hours are too short for one "
+            f"{minutes}-minute interview.",
+        )
+    made, at = [], day
+    while len(made) < count:
+        end = at + timedelta(minutes=minutes)
+        if end > datetime.combine(day.date(), closes, tz):
+            day += timedelta(days=1)
+            at = day
+            continue
+        if at.timestamp() >= limit:
+            raise HTTPException(
+                422,
+                f"No links were created. Only {len(made)} of {count} interviews fit "
+                "before the links expire. Start earlier, use longer daily hours or "
+                "invite fewer students at a time.",
+            )
+        made.append(
+            dict(date=at.strftime("%a %d %b %Y"), time=f"{clock(at)} - {clock(end)}")
+        )
+        at = end + timedelta(minutes=gap)
+    return made
+
+
+def zone_name(zone):
+    hours, minutes = divmod(abs(zone), 60)
+    return f"UTC{'-' if zone < 0 else '+'}{hours:02}:{minutes:02}"
+
+
+def workbook(rows, zone=None):
     book = Workbook()
     sheet = book.active
     sheet.title = "Interview links"
-    sheet.append(["Name", "Email", "Interview link", "Status"])
+    keys = ["name", "email", "link", "status"]
+    heads = ["Name", "Email", "Interview link", "Status"]
+    if zone is not None:
+        keys += ["date", "time"]
+        heads += ["Interview date", f"Interview time ({zone_name(zone)})"]
+    sheet.append(heads)
     for cell in sheet[1]:
         cell.font = Font(bold=True)
     for r, row in enumerate(rows, 2):
-        for c, key in enumerate(("name", "email", "link", "status"), 1):
-            cell = sheet.cell(r, c, row[key])
+        for c, key in enumerate(keys, 1):
+            cell = sheet.cell(r, c, row.get(key, ""))
             # Uploaded text must never run as a formula.
-            if row[key]:
+            if cell.value:
                 cell.data_type = "s"
-    for column, width in zip("ABCD", (28, 34, 80, 34)):
+    for column, width in zip("ABCDEF", (28, 34, 80, 34, 20, 30)):
         sheet.column_dimensions[column].width = width
     sheet.freeze_panes = "A2"
     out = io.BytesIO()
